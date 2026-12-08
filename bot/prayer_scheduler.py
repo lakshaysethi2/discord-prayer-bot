@@ -15,6 +15,7 @@ log = logging.getLogger(__name__)
 WATCHDOG_MAX_WINDOW_SECONDS = 600  # 10 minutes
 WATCHDOG_MAX_RETRIES = 1  # Max retry attempts per active prayer window
 PLAY_GRACE_MINUTES = 10  # retry scheduled start this long after T=0
+PING_OFFSETS = (30, 15, 10, 5)  # minutes before a prayer that /pingme can DM
 
 
 def _as_utc(dt: datetime) -> datetime:
@@ -49,6 +50,8 @@ class PrayerScheduler:
         self.is_voice_connected: Callable[[str], bool] | None = None
         self.is_prayer_playing: Callable[[str], bool] | None = None
         self.session_expected_seconds: Callable[[str], int | None] | None = None
+        self.on_ping: Callable[[str, PrayerType, int], Awaitable[None]] | None = None
+        self._pinged: set[str] = set()
         self._task: asyncio.Task | None = None
         self._running = False
 
@@ -107,6 +110,7 @@ class PrayerScheduler:
 
         self._pre_joined = {k for k in self._pre_joined if k.split(":")[0] >= today_str}
         self._played = {k for k in self._played if k.startswith(today_str)}
+        self._pinged = {k for k in self._pinged if k.split(":")[0] >= today_str}  # prayer date
 
         cfg = get_guild_config(self.db, self.guild_id)
         pre_join_mins = cfg.pre_join_minutes if cfg else 10
@@ -145,6 +149,18 @@ class PrayerScheduler:
                         )
                 except Exception as exc:
                     log.exception("Pre-join failed: %s", exc)
+
+            if self.on_ping:
+                minutes_until = (prayer_dt - now).total_seconds() / 60
+                for offset in PING_OFFSETS:
+                    ping_key = f"{pre_key}:{offset}"
+                    if ping_key in self._pinged or not offset - 1 < minutes_until <= offset:
+                        continue
+                    self._pinged.add(ping_key)
+                    try:
+                        await self.on_ping(self.guild_id, sched.prayer_type, offset)
+                    except Exception as exc:
+                        log.exception("Ping hook failed for guild %s: %s", self.guild_id, exc)
 
             sched_mins = sched.time_utc.hour * 60 + sched.time_utc.minute
             curr_mins = current_time.hour * 60 + current_time.minute

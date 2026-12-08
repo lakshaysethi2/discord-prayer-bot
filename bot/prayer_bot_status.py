@@ -117,7 +117,21 @@ class PrayerBotStatusMixin:
             await self.change_presence(activity=discord.Game(name=activity_text))
             log.info("Updated bot global activity: %s", activity_text)
 
+    async def _on_prayer_ping(self, guild_id: str, prayer_type: PrayerType, minutes: int) -> None:
+        """DM everyone who asked for this offset (issue #81)."""
+        from db.prayers import ping_recipients
+
+        label = prayer_type.value.replace("_", " ").title()
+        for user_id in ping_recipients(self.db, guild_id, prayer_type.value, minutes):
+            try:
+                user = self.get_user(int(user_id)) or await self.fetch_user(int(user_id))
+                await user.send(f"\u23f0 {minutes} min until the {label} prayer.")
+            except Exception as exc:
+                log.warning("Ping DM to %s failed: %s", user_id, exc)
+
     def _setup_slash_commands(self) -> None:
+        from bot.prayer_scheduler import PING_OFFSETS  # one source of truth for the offsets
+
         @self.tree.command(name="start", description="Play a prayer adhoc")
         @discord.app_commands.describe(
             prayer_type="The type of prayer to play",
@@ -151,6 +165,54 @@ class PrayerBotStatusMixin:
                 await interaction.followup.send(
                     "❌ Failed to start prayer. Please check if I have voice permissions."
                 )
+
+        @self.tree.command(name="pingme", description="DM me before a scheduled prayer")
+        @discord.app_commands.describe(
+            minutes="Minutes before the prayer (leave empty for all four)",
+            prayer_type="Which prayer, or all",
+            enabled="On or off",
+        )
+        @discord.app_commands.choices(
+            minutes=[discord.app_commands.Choice(name=f"{m} min", value=m) for m in PING_OFFSETS],
+            prayer_type=[
+                discord.app_commands.Choice(name=t.replace("_", " ").title(), value=t)
+                for t in ("all", *(p.value for p in PrayerType))
+            ],
+        )
+        @discord.app_commands.guild_only()
+        async def pingme(
+            interaction: discord.Interaction,
+            minutes: int | None = None,
+            prayer_type: str = "all",
+            enabled: bool = True,
+        ):
+            from db.prayers import has_prayer_ping, set_prayer_ping
+
+            uid = str(interaction.user.id)
+            gid = str(interaction.guild_id)
+            offsets = (minutes,) if minutes else PING_OFFSETS
+            try:
+                for offset in offsets:
+                    set_prayer_ping(self.db, gid, uid, prayer_type, offset, enabled)
+                leftover = not enabled and prayer_type != "all" and any(
+                    has_prayer_ping(self.db, gid, uid, "all", o) for o in offsets
+                )
+            except Exception as exc:
+                log.exception("Saving /pingme for %s failed: %s", uid, exc)
+                await interaction.response.send_message(
+                    "\u274c Could not save your ping setting. Please try again.", ephemeral=True
+                )
+                return
+            note = ""
+            if leftover:
+                when_note = "at each of those times" if not minutes else "at that time"
+                note = f" Your all-prayers ping {when_note} is still on; turn that off too."
+            state = "on" if enabled else "off"
+            when = f"{minutes} min" if minutes else "every"
+            await interaction.response.send_message(
+                f"\u23f0 {when} ping {state} for {prayer_type.replace('_', ' ')}.{note}",
+                ephemeral=True,
+            )
 
         @self.tree.command(
             name="setticketdrawchannel",

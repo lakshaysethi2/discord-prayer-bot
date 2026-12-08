@@ -78,6 +78,7 @@ async def _setup_guild(self, guild_id: str):  # type: ignore[no-untyped-def]
         scheduler.is_voice_connected = self._is_voice_connected
         scheduler.is_prayer_playing = self._is_prayer_playing
         scheduler.session_expected_seconds = self._session_expected_seconds
+        scheduler.on_ping = self._on_prayer_ping
 
 
 async def _start_prayer_playback(self, guild_id: str, prayer_type, filename: str, is_adhoc: bool = False, **kwargs) -> bool:  # type: ignore[no-untyped-def]

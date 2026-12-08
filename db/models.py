@@ -131,6 +131,15 @@ SCHEMA: tuple[str, ...] = (
     )
     """,
     """
+    CREATE TABLE IF NOT EXISTS prayer_pings (
+        guild_id TEXT NOT NULL,
+        user_id TEXT NOT NULL,
+        prayer_type TEXT NOT NULL,
+        minutes_before INTEGER NOT NULL,
+        PRIMARY KEY (guild_id, user_id, prayer_type, minutes_before)
+    )
+    """,
+    """
     CREATE TABLE IF NOT EXISTS prayer_logs (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         guild_id TEXT NOT NULL,

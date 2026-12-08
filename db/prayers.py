@@ -77,6 +77,47 @@ def delete_schedule(db: Database, schedule_id: int) -> None:
     db.execute("DELETE FROM prayer_schedules WHERE id = ?", (schedule_id,))
 
 
+def set_prayer_ping(
+    db: Database, guild_id: str, user_id: str, prayer_type: str, minutes: int, enabled: bool = True
+) -> None:
+    if enabled:
+        db.execute(
+            "INSERT OR IGNORE INTO prayer_pings (guild_id, user_id, prayer_type, minutes_before)"
+            " VALUES (?, ?, ?, ?)",
+            (guild_id, user_id, prayer_type, minutes),
+        )
+        return
+    if prayer_type == "all":  # "all" means every row, not the literal 'all' row
+        db.execute("DELETE FROM prayer_pings WHERE guild_id = ? AND user_id = ?"
+                   " AND minutes_before = ?", (guild_id, user_id, minutes))
+        return
+    db.execute(
+        "DELETE FROM prayer_pings WHERE guild_id = ? AND user_id = ?"
+        " AND prayer_type = ? AND minutes_before = ?",
+        (guild_id, user_id, prayer_type, minutes),
+    )
+
+
+def has_prayer_ping(
+    db: Database, guild_id: str, user_id: str, prayer_type: str, minutes: int
+) -> bool:
+    rows = db.fetchall(
+        "SELECT 1 FROM prayer_pings WHERE guild_id = ? AND user_id = ?"
+        " AND prayer_type = ? AND minutes_before = ?",
+        (guild_id, user_id, prayer_type, minutes),
+    )
+    return bool(rows)
+
+
+def ping_recipients(db: Database, guild_id: str, prayer_type: str, minutes: int) -> list[str]:
+    rows = db.fetchall(
+        "SELECT DISTINCT user_id FROM prayer_pings WHERE guild_id = ?"
+        " AND minutes_before = ? AND prayer_type IN (?, 'all')",
+        (guild_id, minutes, prayer_type),
+    )
+    return [r["user_id"] for r in rows]
+
+
 def log_prayer_played(
     db: Database, guild_id: str, schedule_id: int | None, prayer_type: PrayerType, success: bool
 ) -> None:
